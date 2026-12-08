@@ -239,6 +239,34 @@ pub fn build(
         }
     }
 
+    // One redactor for the whole pack. It learns names from every file, the
+    // file names and the note; each file (and each file name) is then
+    // redacted on its own, so nothing carries over from one to the next.
+    let mut redactor = options.redact.then(|| {
+        let mut learn: Vec<&str> = texts.iter().flat_map(|(_, t)| t.lines()).collect();
+        learn.extend(chosen.iter().map(|i| i.name.as_str()));
+        learn.extend(options.note.lines());
+        Redactor::for_lines(&learn, user_names)
+    });
+    // Names inside the zip: `logs/alice@example.com.log` → `logs/email.log`.
+    let mut entry_names: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for item in &chosen {
+        let name = match &mut redactor {
+            Some(r) => zip_safe(&r.redact_file_name(&item.name)),
+            None => item.name.clone(),
+        };
+        entry_names.insert(item.name.clone(), name);
+    }
+    let texts: Vec<(String, String)> = texts
+        .into_iter()
+        .map(|(name, text)| (entry_names[&name].clone(), text))
+        .collect();
+    let binaries: Vec<(String, PathBuf)> = binaries
+        .into_iter()
+        .map(|(name, path)| (entry_names[&name].clone(), path))
+        .collect();
+
     let mut summary = vec![
         "Comte Log Analyzer support pack".to_owned(),
         format!("Made {}", now.format("%Y-%m-%d %H:%M")),
@@ -271,7 +299,11 @@ pub fn build(
     summary.push(String::new());
     summary.push("Files:".to_owned());
     for item in &chosen {
-        summary.push(format!("- {} ({})", item.name, format_bytes(item.bytes)));
+        summary.push(format!(
+            "- {} ({})",
+            entry_names[&item.name],
+            format_bytes(item.bytes)
+        ));
     }
     if chosen.iter().any(|i| i.group == Group::CrashDump) {
         summary.push("  The .dmp file is process memory and was not redacted.".to_owned());
@@ -279,20 +311,8 @@ pub fn build(
 
     let mut zip = ZipWriter::new(Vec::new(), now);
     let mut files = Vec::new();
-    let redaction = if options.redact {
-        let all_lines: Vec<&str> = texts.iter().flat_map(|(_, t)| t.lines()).collect();
-        let mut redactor = Redactor::for_lines(&all_lines, user_names);
-        let mut redact = |text: &str| {
-            let mut out: String = text
-                .lines()
-                .map(|l| redactor.redact_line(l).into_owned())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if text.ends_with('\n') {
-                out.push('\n');
-            }
-            out
-        };
+    let redaction = if let Some(mut redactor) = redactor {
+        let mut redact = |text: &str| redactor.redact_value(text);
         let texts: Vec<(String, String)> = texts
             .iter()
             .map(|(name, text)| (name.clone(), redact(text)))
@@ -335,6 +355,12 @@ pub fn build(
         files,
         redaction,
     })
+}
+
+/// A redacted name made safe for a zip entry: the `<`/`>` of `<user>` and
+/// `<email>` can't be in a Windows file name.
+fn zip_safe(name: &str) -> String {
+    name.replace(['<', '>'], "")
 }
 
 /// `2026-11-10_14-05_Player_support.zip`
@@ -443,6 +469,53 @@ mod tests {
         )
         .unwrap();
         assert!(with_dump.files.contains(&"crash/crash.dmp".to_owned()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn file_names_inside_the_pack_are_redacted() {
+        let base = std::env::temp_dir().join(format!("comte-pack-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let log = base.join("alice@example.com.log");
+        std::fs::write(&log, "ends with a flag\n-accessToken\n").unwrap();
+        let loaded = load(&log, "alice@example.com.log").unwrap();
+        let items = plan(&loaded);
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 8)
+            .unwrap()
+            .and_hms_opt(9, 30, 0)
+            .unwrap();
+        let pack = build(&loaded, &items, &PackOptions::default(), &[], now).unwrap();
+        assert_eq!(pack.files, ["summary.txt", "email.log"]);
+        let files = read_back(&pack.zip);
+        for (name, data) in &files {
+            let text = String::from_utf8_lossy(data);
+            assert!(
+                !name.contains("alice@") && !text.contains("alice@"),
+                "{name}: {text}"
+            );
+        }
+        // The summary, redacted on its own, isn't masked by the log's last
+        // line, and lists the file under its name in the zip.
+        let summary = String::from_utf8(files[0].1.clone()).unwrap();
+        assert!(
+            summary.starts_with("Comte Log Analyzer support pack\n"),
+            "{summary}"
+        );
+        assert!(summary.contains("- email.log ("), "{summary}");
+
+        let plain = build(
+            &loaded,
+            &items,
+            &PackOptions {
+                redact: false,
+                ..PackOptions::default()
+            },
+            &[],
+            now,
+        )
+        .unwrap();
+        assert_eq!(plain.files, ["summary.txt", "alice@example.com.log"]);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -165,6 +165,43 @@ impl Redactor {
         }
     }
 
+    /// Redacts a value that stands on its own: a note, a tag, a title, a
+    /// file name, a pin note. Lines inside it are read in order, but no
+    /// "value on the next line" state comes in from what was redacted
+    /// before or goes out to what is redacted after, so `-password` at the
+    /// end of one field never masks the next field. Replacements count in
+    /// [`Redactor::report`] like any other.
+    pub fn redact_value(&mut self, value: &str) -> String {
+        let outer = std::mem::take(&mut self.value_on_next_line);
+        // `\r\n` text keeps its line ends; the rules see lines without them.
+        let out = value
+            .split('\n')
+            .map(|line| match line.strip_suffix('\r') {
+                Some(body) => format!("{}\r", self.redact_line(body)),
+                None => self.redact_line(line).into_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.value_on_next_line = outer;
+        out
+    }
+
+    /// Redacts a file name or path, keeping its extension:
+    /// `alice@example.com.log` → `<email>.log` (on its own, the email rule
+    /// would take `.log` for part of the address).
+    pub fn redact_file_name(&mut self, name: &str) -> String {
+        match name.rsplit_once('.') {
+            Some((stem, ext))
+                if !stem.is_empty()
+                    && (1..=8).contains(&ext.len())
+                    && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
+            {
+                format!("{}.{ext}", self.redact_value(stem))
+            }
+            _ => self.redact_value(name),
+        }
+    }
+
     pub fn report(&self) -> &RedactionReport {
         &self.report
     }
@@ -289,6 +326,43 @@ mod tests {
 
     fn redact(lines: &[&str]) -> Vec<String> {
         redact_lines(lines, &[]).0
+    }
+
+    #[test]
+    fn values_are_redacted_on_their_own() {
+        let mut redactor = Redactor::for_lines(&["-accessToken"], &["secretword"]);
+        // A flag at the end of the body doesn't mask the first value…
+        assert_eq!(redactor.redact_line("-accessToken"), "-accessToken");
+        assert_eq!(
+            redactor.redact_value("first pin, harmless"),
+            "first pin, harmless"
+        );
+        // …and a flag in one value doesn't mask the next one.
+        assert_eq!(redactor.redact_value("-password"), "-password");
+        assert_eq!(redactor.redact_value("next pin"), "next pin");
+        // Inside one value, lines are still read in order.
+        assert_eq!(
+            redactor.redact_value("-password\nhunter22\nContact a.b@example.com, secretword"),
+            "-password\n<redacted>\nContact <email>, <user>"
+        );
+        // The body's own state survives the values redacted in between: the
+        // line after its `-accessToken` is still the token.
+        assert_eq!(redactor.redact_line("abc123"), "<redacted>");
+        assert_eq!(redactor.report().total, 4);
+        assert_eq!(
+            redactor.redact_file_name("alice@example.com.log"),
+            "<email>.log"
+        );
+        assert_eq!(
+            redactor.redact_file_name("related/10.1.2.3.txt"),
+            "related/<ip>.txt"
+        );
+        assert_eq!(redactor.redact_file_name("no extension"), "no extension");
+        assert_eq!(
+            redactor.redact_value("at C:\\Users\\jdoe\r\nnext\r\n"),
+            "at C:\\Users\\<user>\r\nnext\r\n",
+            "line ends kept, and a user folder at the end of a line still found"
+        );
     }
 
     #[test]

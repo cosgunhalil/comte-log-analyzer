@@ -90,7 +90,11 @@ pub fn save_build(
         .build_reports()
         .get(index)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such build"))?;
-    let project = project_name(&loaded.doc);
+    // The file name is redacted like the file: a project folder can carry a
+    // user name.
+    let project = project_name(&loaded.doc).map(|p| {
+        crate::save::header_aware_redactor(loaded, &[p.as_str()], user_names).redact_value(&p)
+    });
     let mut tags = vec!["build".to_owned()];
     if let Some(target) = &build.target {
         tags.push(target.to_lowercase());

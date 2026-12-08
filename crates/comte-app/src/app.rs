@@ -504,7 +504,10 @@ impl ComteApp {
             .session
             .as_ref()
             .map_or(current.title.as_str(), |s| s.source.as_str());
-        let name = default_file_name(title, &chrono::Local::now());
+        let names = self.extra_names();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let title = save::shareable_title(current, title, &names, dialog.request.redact);
+        let name = default_file_name(&title, &chrono::Local::now());
         let dir = self.sessions_dir();
         let _ = std::fs::create_dir_all(&dir);
         let _ = dialog;
@@ -1117,6 +1120,12 @@ impl ComteApp {
             return;
         }
         if save {
+            let redact = self.pack_dialog.as_ref().is_some_and(|d| d.options.redact);
+            let names = self.extra_names();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let title = self.current.as_ref().map_or(title.clone(), |c| {
+                save::shareable_title(c, &title, &names, redact)
+            });
             let name = pack_file_name(&title, &chrono::Local::now());
             let folder = directories::UserDirs::new()
                 .and_then(|d| d.download_dir().map(Path::to_path_buf))
@@ -1281,8 +1290,13 @@ impl ComteApp {
             self.notice = Some(("Report copied to the clipboard".to_owned(), Instant::now()));
             self.report_dialog = None;
         } else if save {
-            let title = self.current.as_ref().map_or("log", |c| c.title.as_str());
-            let name = report_file_name(title, &chrono::Local::now());
+            let names = self.extra_names();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let title = self.current.as_ref().map_or_else(
+                || "log".to_owned(),
+                |c| save::shareable_title(c, &c.title, &names, dialog.options.redact),
+            );
+            let name = report_file_name(&title, &chrono::Local::now());
             let dir = self.sessions_dir().with_file_name("reports");
             let _ = std::fs::create_dir_all(&dir);
             if let Some(path) = rfd::FileDialog::new()

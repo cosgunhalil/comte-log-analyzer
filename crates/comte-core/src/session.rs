@@ -26,6 +26,7 @@
 
 use std::io::{self, Write};
 
+use crate::redact::Redactor;
 use crate::source::{EngineId, LogKind};
 
 const OPENING: &str = "# ==== Comte Log Analyzer session ";
@@ -67,6 +68,50 @@ pub struct SessionHeader {
     pub note: String,
     /// Pinned entries, by body line number, in order.
     pub pins: Vec<Pin>,
+}
+
+impl SessionHeader {
+    /// Every free-text value of the header: source, source path, Unity
+    /// version, content description, tags, note and pin notes. Redaction
+    /// learns names from these too, not only from the log.
+    pub fn texts(&self) -> Vec<&str> {
+        let mut texts = vec![self.source.as_str(), self.source_path.as_str()];
+        texts.extend(self.engine_version.as_deref());
+        if let SessionContent::Filtered(description) = &self.content {
+            texts.push(description);
+        }
+        texts.extend(self.tags.iter().map(String::as_str));
+        texts.extend(self.note.lines());
+        texts.extend(self.pins.iter().map(|p| p.note.as_str()));
+        texts
+    }
+
+    /// Redacts every value [`SessionHeader::texts`] lists, each on its own
+    /// ([`Redactor::redact_value`]). Fields Comte writes itself (version,
+    /// kind, time, pin line numbers) stay as they are, and so does
+    /// `redacted`: set it from the redactor's report after this.
+    pub fn redact(&mut self, redactor: &mut Redactor) {
+        self.source = redactor.redact_file_name(&self.source);
+        self.source_path = redactor.redact_file_name(&self.source_path);
+        if let Some(version) = &self.engine_version {
+            self.engine_version = Some(redactor.redact_value(version));
+        }
+        if let SessionContent::Filtered(description) = &self.content {
+            self.content = SessionContent::Filtered(redactor.redact_value(description));
+        }
+        let mut tags: Vec<String> = Vec::new();
+        for tag in &self.tags {
+            let tag = redactor.redact_value(tag);
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        self.tags = tags;
+        self.note = redactor.redact_value(&self.note);
+        for pin in &mut self.pins {
+            pin.note = redactor.redact_value(&pin.note);
+        }
+    }
 }
 
 /// An entry someone pinned, with an optional note ("the save breaks here").

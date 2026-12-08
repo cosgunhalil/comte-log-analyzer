@@ -192,35 +192,7 @@ pub fn prepare(
         None => (loaded.title.clone(), loaded.path.display().to_string()),
     };
 
-    let (lines, source_path, report, pins) = if request.redact {
-        // Learn user names from the whole log, not just the saved part.
-        let mut redactor = Redactor::for_lines(&loaded.raw, user_names);
-        let lines: Vec<String> = selected
-            .iter()
-            .map(|l| redactor.redact_line(l).into_owned())
-            .collect();
-        let pins = pins
-            .into_iter()
-            .map(|pin| Pin {
-                note: redactor.redact_line(&pin.note).into_owned(),
-                ..pin
-            })
-            .collect();
-        let report = redactor.report().clone();
-        let path = Redactor::for_lines(&[source_path.as_str()], user_names)
-            .redact_line(&source_path)
-            .into_owned();
-        (lines, path, Some(report), pins)
-    } else {
-        (
-            selected.iter().map(|l| (*l).to_owned()).collect(),
-            source_path,
-            None,
-            pins,
-        )
-    };
-
-    let header = SessionHeader {
+    let mut header = SessionHeader {
         comte_version: env!("CARGO_PKG_VERSION").to_owned(),
         source,
         source_path,
@@ -249,16 +221,58 @@ pub fn prepare(
                     .unwrap_or_default()
             )),
         },
-        redacted: report.as_ref().map(|r| r.total),
+        redacted: None,
         tags: parse_tags(&request.tags),
         note: request.note.trim_end().to_owned(),
         pins,
     };
+
+    if !request.redact {
+        return Prepared {
+            header,
+            lines: selected.iter().map(|l| (*l).to_owned()).collect(),
+            report: None,
+        };
+    }
+    // One redactor for everything written: it learns names from the whole
+    // log (not just the saved part) and from what was typed into the header,
+    // so a user folder in a note is masked in the body too, and its report
+    // counts every replacement.
+    let mut redactor = header_aware_redactor(loaded, &header.texts(), user_names);
+    let lines: Vec<String> = selected
+        .iter()
+        .map(|l| redactor.redact_line(l).into_owned())
+        .collect();
+    header.redact(&mut redactor);
+    let report = redactor.report().clone();
+    header.redacted = Some(report.total);
     Prepared {
         header,
         lines,
-        report,
+        report: Some(report),
     }
+}
+
+/// A redactor that learns names from the log's lines and from `extra`
+/// values (header fields, a title, a note).
+pub fn header_aware_redactor(loaded: &Loaded, extra: &[&str], user_names: &[&str]) -> Redactor {
+    let learn: Vec<&str> = loaded
+        .raw
+        .iter()
+        .map(String::as_str)
+        .chain(extra.iter().copied())
+        .collect();
+    Redactor::for_lines(&learn, user_names)
+}
+
+/// The title to build a suggested file name from: redacted like the file's
+/// content when `redact` is on, so `alice@example.com.log` doesn't come back
+/// in the name of a session, report or support pack.
+pub fn shareable_title(loaded: &Loaded, title: &str, user_names: &[&str], redact: bool) -> String {
+    if !redact {
+        return title.to_owned();
+    }
+    header_aware_redactor(loaded, &[title], user_names).redact_file_name(title)
 }
 
 pub fn write(path: &Path, prepared: &Prepared) -> io::Result<()> {
@@ -374,6 +388,272 @@ mod tests {
 
     fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("comte-save-{}-{name}", std::process::id()))
+    }
+
+    /// Made-up sensitive values, in the log and in everything typed into the
+    /// header (issue #3).
+    const SECRETS: &[&str] = &[
+        "alice@example.com",
+        "bob.jones",
+        "carol",
+        "10.1.2.3",
+        "abcdefghijklmnop1234",
+        "hunter22",
+        "secretword",
+    ];
+
+    /// A small log saved under a file name that is an email.
+    fn log_named_after_an_email(body: &str) -> (PathBuf, Loaded) {
+        // Tests run in parallel: each gets its own folder.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = temp_path(&format!("issue3-{n}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("alice@example.com.log");
+        fs::write(&path, body).unwrap();
+        let loaded = load(&path, "alice@example.com.log").unwrap();
+        (dir, loaded)
+    }
+
+    fn saved_text(prepared: &Prepared) -> String {
+        let mut out = Vec::new();
+        comte_core::write_session(
+            &mut out,
+            &prepared.header,
+            prepared.lines.iter().map(String::as_str),
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    fn metadata_request() -> SaveRequest {
+        SaveRequest {
+            note: "Contact alice@example.com from 10.1.2.3\n\
+                   my folder is C:/Users/carol/Game\n\
+                   Bearer abcdefghijklmnop1234\n\
+                   -password\nhunter22\nsecretword"
+                .to_owned(),
+            tags: "alice@example.com, 10.1.2.3, secretword, crash".to_owned(),
+            content: ContentChoice::Full,
+            redact: true,
+            pins: vec![
+                Pin {
+                    line: 1,
+                    note: "bob.jones sees this, mail alice@example.com".to_owned(),
+                },
+                Pin {
+                    line: 2,
+                    note: "carol too".to_owned(),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn every_header_field_is_redacted() {
+        let (dir, loaded) = log_named_after_an_email(
+            "Loading C:/Users/bob.jones/Game/a.txt\ncarol opened the project\nall good\n",
+        );
+        let request = metadata_request();
+        let prepared = prepare(
+            &loaded,
+            &Filter::default(),
+            &request,
+            "now".to_owned(),
+            &["secretword"],
+        );
+        let text = saved_text(&prepared);
+        for secret in SECRETS {
+            assert!(!text.contains(secret), "{secret} leaked:\n{text}");
+        }
+        let header = &prepared.header;
+        assert_eq!(header.source, "<email>.log");
+        assert!(
+            header.source_path.ends_with("<email>.log"),
+            "{}",
+            header.source_path
+        );
+        assert_eq!(header.tags, ["<email>", "<ip>", "<user>", "crash"]);
+        assert_eq!(
+            header.note,
+            "Contact <email> from <ip>\nmy folder is C:/Users/<user>/Game\n\
+             Bearer <token>\n-password\n<redacted>\n<user>"
+        );
+        assert_eq!(header.pins[0].note, "<user> sees this, mail <email>");
+        // "carol" was only in the note's path: learned there, masked in the
+        // body and in a pin.
+        assert_eq!(prepared.lines[1], "<user> opened the project");
+        assert_eq!(header.pins[1].note, "<user> too");
+
+        // The count covers what was typed into the header as well as the
+        // log: at least 6 replacements in the note, 3 in the tags and 3 in
+        // the pin notes, on top of a save without any of them.
+        let report = prepared.report.as_ref().unwrap();
+        assert_eq!(header.redacted, Some(report.total));
+        let without_metadata = prepare(
+            &loaded,
+            &Filter::default(),
+            &SaveRequest::default(),
+            "now".to_owned(),
+            &["secretword"],
+        );
+        let baseline = without_metadata.report.unwrap().total;
+        assert!(
+            report.total >= baseline + 12,
+            "{} vs {baseline}",
+            report.total
+        );
+        assert!(
+            report.by_rule.contains_key("emails") && report.by_rule.contains_key("IP addresses")
+        );
+        assert!(text.contains(&format!("# redacted:      yes ({} values)", report.total)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_text_in_the_content_description_is_redacted() {
+        let (dir, loaded) = log_named_after_an_email("one line\n");
+        let filter = Filter {
+            search: "alice@example.com".to_owned(),
+            search_filters: true,
+            ..Filter::default()
+        };
+        let request = SaveRequest {
+            content: ContentChoice::Visible,
+            ..SaveRequest::default()
+        };
+        let prepared = prepare(&loaded, &filter, &request, "now".to_owned(), &[]);
+        assert_eq!(
+            prepared.header.content,
+            SessionContent::Filtered(
+                "errors, warnings and info, noise hidden, search \"<email>\"".to_owned()
+            )
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_flag_in_one_field_never_masks_the_next() {
+        // The body ends with a flag whose value would be on the next line.
+        let (dir, loaded) = log_named_after_an_email("hello\nworld\n-accessToken\n");
+        let request = SaveRequest {
+            pins: vec![
+                Pin {
+                    line: 1,
+                    note: "first pin, harmless".to_owned(),
+                },
+                Pin {
+                    line: 2,
+                    note: "-password".to_owned(),
+                },
+                Pin {
+                    line: 3,
+                    note: "after it".to_owned(),
+                },
+            ],
+            tags: "-token, release".to_owned(),
+            note: "the end".to_owned(),
+            ..SaveRequest::default()
+        };
+        let prepared = prepare(&loaded, &Filter::default(), &request, "now".to_owned(), &[]);
+        let notes: Vec<&str> = prepared
+            .header
+            .pins
+            .iter()
+            .map(|p| p.note.as_str())
+            .collect();
+        assert_eq!(notes, ["first pin, harmless", "-password", "after it"]);
+        assert_eq!(prepared.header.tags, ["-token", "release"]);
+        assert_eq!(prepared.header.note, "the end");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_redacted_session_reopens_with_its_structure_and_pins() {
+        let (dir, loaded) = log_named_after_an_email(
+            "Loading C:/Users/bob.jones/Game/a.txt\ncarol opened the project\nall good\n",
+        );
+        let prepared = prepare(
+            &loaded,
+            &Filter::default(),
+            &metadata_request(),
+            "now".to_owned(),
+            &["secretword"],
+        );
+        let path = dir.join("saved.log");
+        write(&path, &prepared).unwrap();
+        let reopened = load(&path, "saved.log").unwrap();
+        let session = reopened.session.as_ref().expect("still a session");
+        assert_eq!(session, &prepared.header);
+        assert_eq!(
+            session.pins.iter().map(|p| p.line).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(reopened.raw, prepared.lines);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_redaction_the_header_is_kept_as_typed() {
+        let (dir, loaded) = log_named_after_an_email("Loading C:/Users/bob.jones/Game/a.txt\n");
+        let request = SaveRequest {
+            redact: false,
+            ..metadata_request()
+        };
+        let prepared = prepare(
+            &loaded,
+            &Filter::default(),
+            &request,
+            "now".to_owned(),
+            &["secretword"],
+        );
+        let header = &prepared.header;
+        assert_eq!(header.source, "alice@example.com.log");
+        assert!(header.source_path.contains("alice@example.com.log"));
+        assert_eq!(header.note, request.note);
+        assert_eq!(
+            header.tags,
+            ["alice@example.com", "10.1.2.3", "secretword", "crash"]
+        );
+        assert_eq!(header.pins, request.pins);
+        assert_eq!(header.redacted, None);
+        assert!(prepared.report.is_none());
+        assert_eq!(prepared.lines, loaded.raw);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn suggested_file_names_are_redacted_too() {
+        use chrono::TimeZone;
+        let (dir, loaded) = log_named_after_an_email("one line\n");
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 12, 8, 9, 30, 0)
+            .unwrap();
+        let redacted = shareable_title(&loaded, &loaded.title, &[], true);
+        assert_eq!(
+            default_file_name(&redacted, &now),
+            "2026-12-08_09-30_email.log"
+        );
+        assert_eq!(
+            crate::report_export::report_file_name(&redacted, &now),
+            "2026-12-08_09-30_email.md"
+        );
+        assert_eq!(
+            crate::pack::pack_file_name(&redacted, &now),
+            "2026-12-08_09-30_email_support.zip"
+        );
+        // Words from "Also redact" too.
+        assert_eq!(
+            shareable_title(&loaded, "secretword crash.log", &["secretword"], true),
+            "<user> crash.log"
+        );
+        // Redaction off: the name is as before.
+        let plain = shareable_title(&loaded, &loaded.title, &[], false);
+        assert_eq!(
+            default_file_name(&plain, &now),
+            "2026-12-08_09-30_alice-example-com.log"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

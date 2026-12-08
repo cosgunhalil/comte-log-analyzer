@@ -427,6 +427,14 @@ More rules were added from real logs:
 
 Names found in identity fields and `-epicusername=` are also masked wherever they appear as free text. Names *learned from the log* match **case-sensitively**, the way they appeared, so a Windows account named `player` doesn't turn "Unity Player" into "Unity <user>" (found in M11). Names you type in "Also redact", and the current Windows user, match in any case. Loopback IPs (`127.x`) are kept. Version numbers, package ids (`pkg@1.2.3`), asset GUIDs and Mono assembly hashes are left alone; there are tests for these.
 
+**What is redacted.** Everything a saved file, report or pack holds, not only the log's lines (issue #3):
+
+- **Session header:** source title, source path, Unity version, the content description (which holds the search text), every tag, the note and every pin note (`SessionHeader::texts` and `SessionHeader::redact`). Fields Comte writes itself (version, kind, time, pin line numbers) are kept.
+- **File names:** the names suggested for sessions, reports and support packs, the file names inside a pack, and build history file names. `alice@example.com.log` becomes `…_email.log`, and `logs/email.log` inside a zip (`<` and `>` can't be in a Windows file name).
+- **One redactor per file:** it learns names from the log and from what was typed into the header, so a user folder written in a note is masked in the body too. Its report counts every replacement, and the header's `redacted: yes (N values)` is set last.
+- **Values stand on their own:** `Redactor::redact_value` redacts a tag, a note, a pin note or one file of a pack without the "value on the next line" state of the line before: a log ending in `-accessToken` no longer masks the first pin note, and a pin note `-password` doesn't mask the next one. `redact_file_name` keeps the extension (`<email>.log`, not `<email>`).
+- With redaction off, everything is saved exactly as typed.
+
 The rules live in `comte-core::redact` and are tested against real log lines. An opt-in test (`COMTE_REAL_LOG=<file> cargo test -p comte-app -- --ignored`) checks that a real log has no trace of the user left after redaction. All 28 local logs pass except one: Terraforming Mars logs the Epic display name as unlabeled free text. That case is what "Also redact" is for, because no rule can safely guess an unlabeled name.
 
 ### 6.3 Markdown report export
