@@ -147,7 +147,7 @@ impl DevHooks {
 
 fn save_png(path: &PathBuf, image: &ColorImage) -> Result<(), Box<dyn std::error::Error>> {
     let file = std::fs::File::create(path)?;
-    let [width, height] = image.size;
+    let [width, height] = image.resolution();
     let mut encoder = png::Encoder::new(
         std::io::BufWriter::new(file),
         u32::try_from(width)?,

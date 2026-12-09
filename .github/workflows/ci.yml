@@ -35,6 +35,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.120
+      # The version goes in `toolchain`, not in the action's ref: Dependabot
+      # reads `@1.95` as a version of the action and "updates" it (to 1.120).
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95"
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
