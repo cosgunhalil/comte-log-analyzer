@@ -322,6 +322,100 @@ pub fn compare_builds(a: Option<&Path>, b: &Path, redact: bool) -> std::io::Resu
     Ok(())
 }
 
+/// What `comte --ci` was asked to do.
+#[derive(Debug, Clone, Default)]
+pub struct CiArgs {
+    pub log: std::path::PathBuf,
+    /// The build history folder; default: the app's.
+    pub history: Option<std::path::PathBuf>,
+    /// Save the log's build to the history after comparing.
+    pub save_build: bool,
+    /// Where to append the Markdown summary; default: `$GITHUB_STEP_SUMMARY`,
+    /// else standard output.
+    pub summary_file: Option<std::path::PathBuf>,
+    pub options: crate::ci::CiOptions,
+}
+
+fn append(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(text.as_bytes())
+}
+
+/// CI mode. Returns whether every check passed.
+pub fn ci(args: &CiArgs) -> std::io::Result<bool> {
+    let loaded = load(&args.log, &file_name(&args.log))?;
+    let dir = args.history.clone().unwrap_or_else(history_dir);
+    let history = crate::build_history::discover(&dir);
+    let user = crate::save::current_user_name();
+    let names: Vec<&str> = user.iter().map(String::as_str).collect();
+    let mut options = args.options.clone();
+    options.annotations = std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true");
+    let outcome = crate::ci::run(&loaded, &history, &options, &names);
+
+    let summary = args
+        .summary_file
+        .clone()
+        .or_else(|| std::env::var_os("GITHUB_STEP_SUMMARY").map(Into::into));
+    match &summary {
+        Some(path) => {
+            append(
+                path,
+                &format!(
+                    "{}
+",
+                    outcome.markdown
+                ),
+            )?;
+            println!(
+                "comte: {} (summary written to {})",
+                outcome
+                    .markdown
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim_start_matches("## "),
+                path.display()
+            );
+        }
+        None => print!("{}", outcome.markdown),
+    }
+    for annotation in &outcome.annotations {
+        println!("{annotation}");
+    }
+    if let Some(path) = std::env::var_os("GITHUB_OUTPUT") {
+        append(Path::new(&path), &(outcome.outputs.join("\n") + "\n"))?;
+    }
+    if args.save_build {
+        match outcome.build_to_save {
+            Some(index) => {
+                let build = &loaded.doc.build_reports()[index];
+                if crate::build_history::find_saved(&history, build).is_some() {
+                    println!("comte: this build is already in the history");
+                } else {
+                    let saved = crate::build_history::save_build(
+                        &loaded,
+                        index,
+                        &dir,
+                        "",
+                        &names,
+                        &chrono::Local::now(),
+                    )?;
+                    println!("comte: saved the build to {}", saved.display());
+                }
+            }
+            None => println!("comte: no build with sizes to save (make a clean build)"),
+        }
+    }
+    for failure in &outcome.failures {
+        eprintln!("comte: check failed: {failure}");
+    }
+    Ok(outcome.failures.is_empty())
+}
+
 /// Prints a report of a log (redacted unless asked not to).
 pub fn report(path: &Path, slack: bool, redact: bool) -> std::io::Result<()> {
     let loaded = load(path, &file_name(path))?;

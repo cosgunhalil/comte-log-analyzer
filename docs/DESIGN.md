@@ -368,6 +368,19 @@ Stage 2: "your build grew by X, and here are the assets responsible".
 - **CLI:** `--save-build <log> [--note] [--to]`, `--compare-builds <A> <B>` and `--compare-builds <log> --last-saved`, for a CI step after each build.
 - **Tested with** the stage 1 fixture and a second clean build made from it (one texture 20 → 48 MB, one 16 → 8 MB, one new, one data file removed, Textures and Total User Assets updated to match): "Your build grew by 33.0 MB", responsible `item_0001.png` +28.0 MB and `item_0051.png` +13.0 MB. There is no second real clean build of the same project yet.
 
+### 5.3 CI mode
+
+`comte --ci <log>` and the GitHub Action (`action.yml`, user guide in `docs/CI.md`): the overview and the build comparison, for a CI runner.
+
+- **`ci::run`** is pure: it takes the loaded log, the saved builds and the options, and returns the Markdown summary, the GitHub annotations, the failed checks, the `$GITHUB_OUTPUT` lines and the build to save. `cli::ci` does the files, the environment and the exit code (0 passed, 2 a check failed, 1 the log couldn't be read).
+- **Summary:** the verdict and its details; the log, engine, version, project and length; counts by severity; every distinct problem worst first (`Insights::problems`, at most 10) with count, location and line; the build (latest, sizes from the latest with sizes) and, against the saved build before it (`ci::previous_saved`, same project), `BuildComparison::to_markdown` with headings one level down; the failed checks.
+- **Annotations** (only when `GITHUB_ACTIONS=true`): one per listed problem, `::error` for errors and worse, else `::warning`, with the culprit's file and line (`LogEntry::culprit`, usually project-relative like `Assets/Scripts/X.cs`) and the log line. Values are escaped (`%`, `\r`, `\n`; `:` and `,` in properties). GitHub shows at most 10 of each level per step.
+- **Checks:** `--max-growth` (a size or a percent of the earlier build, on the same measure as `BuildComparison::growth`), `--fail-on errors|crash`.
+- **Redaction:** one redactor, learning names from the log; the summary, each annotation and each failure are redacted as values on their own (§6.2). Saved builds are redacted when saved.
+- **History in the Action:** the Actions cache under `runner.temp/comte-builds`, restored from the newest `history-key-*` entry, saved (key `history-key-run_id-attempt`) only when the build is saved: `save-build: auto` means pushes to the default branch, so pull requests compare with the default branch.
+- **Linux build:** the `gui` feature (default) holds the desktop app (eframe, rfd, png and the app's modules). `--no-default-features` builds only `comte`, which the release links statically with musl (`comte-vX.Y.Z-linux-x64.tar.gz`). CI runs clippy and the tests without the feature and runs the Action itself on the build fixture.
+- **Not yet:** macOS runners; game-ci's `unity-builder` keeps no Editor log file by default, so that setup is untested; annotations for warnings beyond the first 10 problems.
+
 ---
 
 ## 6. Saving and sharing

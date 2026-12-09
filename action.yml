@@ -1,0 +1,154 @@
+# Comte Log Analyzer as a GitHub Action: after a Unity build, a job summary
+# with the verdict, the problems (also as annotations) and how much the build
+# grew since the last build saved from the default branch, with the assets
+# responsible. Everything it writes is redacted. See docs/CI.md.
+#
+#   - uses: cosgunhalil/comte-log-analyzer@v0.1.5
+#     if: always()          # also when the build step failed
+#     with:
+#       log: build/Editor.log
+#       max-growth: 10MB
+
+name: Comte Log Analyzer
+description: Read a Unity build log on CI. Verdict, annotated problems, and build size growth with the assets responsible.
+author: Halil Cosgun
+branding:
+  icon: file-text
+  color: purple
+
+inputs:
+  log:
+    description: The Editor log the build wrote (Unity's -logFile).
+    required: true
+  max-growth:
+    description: Fail when the build grew more than this since the last saved build, as a size (10MB) or a percent (5%). Empty means no limit.
+    default: ""
+  fail-on:
+    description: Fail when the log has `errors` (errors, exceptions or crashes) or a `crash`, or `never`.
+    default: never
+  save-build:
+    description: Save this build to the history so later builds compare with it. `auto` saves on pushes to the default branch.
+    default: auto
+  history-key:
+    description: Cache key prefix for the build history. Use one per project or platform when a repository builds several.
+    default: comte-builds
+  redact:
+    description: Redact user names, tokens, emails and other sensitive values in everything written.
+    default: "true"
+  version:
+    description: The Comte release to use, e.g. v0.1.5. Default the action's own tag, else the latest release.
+    default: ""
+  comte-path:
+    description: A `comte` binary to use instead of downloading one (for testing the action).
+    default: ""
+
+outputs:
+  verdict:
+    description: crashed, stopped, errors, warnings or clean.
+    value: ${{ steps.comte.outputs.verdict }}
+  errors:
+    description: Errors, exceptions and crashes in the log.
+    value: ${{ steps.comte.outputs.errors }}
+  warnings:
+    description: Warnings in the log.
+    value: ${{ steps.comte.outputs.warnings }}
+  growth-bytes:
+    description: How many bytes the build grew (negative when it shrank), when there was a build to compare with.
+    value: ${{ steps.comte.outputs.growth-bytes }}
+  failed:
+    description: Whether a check failed.
+    value: ${{ steps.comte.outputs.failed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the build history
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/comte-builds
+        key: ${{ inputs.history-key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ inputs.history-key }}-
+
+    - name: Get comte
+      id: get
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMTE_PATH: ${{ inputs.comte-path }}
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        RUNNER_OS_NAME: ${{ runner.os }}
+      run: |
+        set -euo pipefail
+        if [ -n "$COMTE_PATH" ]; then
+          echo "bin=$COMTE_PATH" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # The action's own tag (cosgunhalil/comte-log-analyzer@v0.1.5) picks
+        # the matching release; a branch or commit falls back to the latest.
+        if [ -z "$VERSION" ] && [[ "$ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          VERSION="$ACTION_REF"
+        fi
+        dir="$RUNNER_TEMP/comte-bin"
+        mkdir -p "$dir"
+        case "$RUNNER_OS_NAME" in
+          Linux)   pattern='comte-*-linux-x64.tar.gz' ;;
+          Windows) pattern='comte-log-analyzer-*-windows-x64.zip' ;;
+          *) echo "::error title=Comte::Comte has no build for $RUNNER_OS_NAME runners yet (Linux and Windows only)."; exit 1 ;;
+        esac
+        gh release download ${VERSION:+"$VERSION"} --repo cosgunhalil/comte-log-analyzer \
+          --pattern "$pattern" --dir "$dir" --clobber
+        cd "$dir"
+        if [ "$RUNNER_OS_NAME" = Linux ]; then
+          tar -xzf comte-*-linux-x64.tar.gz
+          bin="$(find "$dir" -type f -name comte | head -n 1)"
+          chmod +x "$bin"
+        else
+          unzip -oq comte-log-analyzer-*-windows-x64.zip
+          bin="$(find "$dir" -type f -name comte.exe | head -n 1)"
+        fi
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+
+    - name: Read the log
+      id: comte
+      shell: bash
+      env:
+        COMTE: ${{ steps.get.outputs.bin }}
+        LOG: ${{ inputs.log }}
+        HISTORY: ${{ runner.temp }}/comte-builds
+        MAX_GROWTH: ${{ inputs.max-growth }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SAVE_BUILD: ${{ inputs.save-build }}
+        REDACT: ${{ inputs.redact }}
+        IS_DEFAULT_BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
+      run: |
+        set -uo pipefail
+        args=(--ci "$LOG" --history "$HISTORY" --fail-on "$FAIL_ON")
+        [ -n "$MAX_GROWTH" ] && args+=(--max-growth "$MAX_GROWTH")
+        [ "$REDACT" = "false" ] && args+=(--no-redact)
+        save=false
+        case "$SAVE_BUILD" in
+          true) save=true ;;
+          auto) [ "$IS_DEFAULT_BRANCH_PUSH" = "true" ] && save=true ;;
+        esac
+        [ "$save" = true ] && args+=(--save-build)
+        echo "save=$save" >> "$GITHUB_OUTPUT"
+        code=0
+        "$COMTE" "${args[@]}" || code=$?
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        # 2 is a failed check: report it after the history is saved.
+        if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then exit "$code"; fi
+
+    - name: Save the build history
+      if: steps.comte.outputs.save == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/comte-builds
+        key: ${{ inputs.history-key }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+    - name: Fail on a failed check
+      if: steps.comte.outputs.code == '2'
+      shell: bash
+      run: |
+        echo "::error title=Comte::A check failed; see the job summary."
+        exit 1

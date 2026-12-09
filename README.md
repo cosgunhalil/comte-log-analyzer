@@ -33,7 +33,7 @@ from the tagged source; check a download with the [GitHub CLI](https://cli.githu
 | **Player.log** | 25 games built with Unity 2019.4, 2020.3, 2021.3, 2022.3 and Unity 6 (6000.0–6000.3) |
 | **Editor.log** | Unity 6000.3 (older versions not yet checked against real logs) |
 | **Build reports** in Editor.log | Unity 6000.3: Android builds from the Editor and from batch mode, clean and incremental. Other targets and older versions are not yet checked against real logs |
-| **Platform** | Windows only for now; macOS and Linux are not built or tested yet |
+| **Platform** | The app: Windows only for now; macOS and Linux are not built or tested yet. The `comte` command line also runs on Linux, for CI |
 
 ## Features
 
@@ -46,7 +46,8 @@ from the tagged source; check a download with the [GitHub CLI](https://cli.githu
 | **Search and navigation** | Words, `"phrases"` and `-exclusions`, highlighting, a timeline strip, pins with notes, and keyboard shortcuts for everything |
 | **Performance** | Slowest operations and asset imports, and a warning when domain reloads get slower than your last sessions |
 | **Build size** | Every player build in the Editor log: what it was, how long it took, its size by type, and every asset, searchable and grouped by file type or folder |
-| **Build history** | Save builds and compare any two: "Your build grew by 33.0 MB" and the assets responsible, what shrank, what is new and what is gone. Also from the command line, for CI |
+| **Build history** | Save builds and compare any two: "Your build grew by 33.0 MB" and the assets responsible, what shrank, what is new and what is gone |
+| **On CI** | A GitHub Action (or `comte --ci`) turns the build log into a job summary: the verdict, annotated problems, and how much the build grew since the default branch, with checks that fail the job. Redacted, and nothing to add to your Unity project |
 | **Huge and live logs** | Logs of many gigabytes open from their end; ● Live follows Unity as it writes |
 | **Save, share, compare** | Sessions with notes and tags, a support pack zip and Markdown/Slack reports, all redacted by default; ⇄ Compare with the previous run |
 | **Takes you to the code** | Click `TurnView.cs:98` (or Ctrl+E) to open it in Rider, VS Code or Visual Studio |
@@ -63,6 +64,7 @@ The [user guide](docs/USAGE.md) has the full list, the keyboard shortcuts, the s
 | Document | What's in it |
 |---|---|
 | [User guide](docs/USAGE.md) | Every feature, keyboard shortcuts, settings, the `comte` command line |
+| [CI](docs/CI.md) | The GitHub Action and `comte --ci`: job summary, annotations, build growth checks |
 | [Design](docs/DESIGN.md) | How each feature works and the parsing rules learned from real logs |
 | [Contributing](CONTRIBUTING.md) | Building from source, tests, project layout, how to submit a change |
 | [Releasing](RELEASING.md) | Versioning and the release pipeline |

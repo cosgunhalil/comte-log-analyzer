@@ -18,6 +18,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "comte-log-analyzer"
 path = "src/main.rs"
+required-features = ["gui"]
 
 # The command line.
 [[bin]]
@@ -30,13 +31,20 @@ comte-core.workspace = true
 comte-unity.workspace = true
 crc32fast = "1.5.4"
 directories = "6.0.0"
-eframe = "0.38"
+eframe = { version = "0.38", optional = true }
 flate2 = "1.1.11"
-png = "0.18"
+png = { version = "0.18", optional = true }
 regex.workspace = true
-rfd = "0.18"
+rfd = { version = "0.18", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.1"
+
+# The desktop app. Without it (`--no-default-features`) only the `comte`
+# command line builds, with no windowing or file-dialog libraries: that is
+# the Linux build CI runners use (`comte --ci`).
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:png", "dep:rfd"]
 
 [lints]
 workspace = true

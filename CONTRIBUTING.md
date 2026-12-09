@@ -6,7 +6,7 @@ change has to pass, and the few rules that keep logs and releases safe.
 ## Getting started
 
 - Rust **1.95+** (edition 2024) on Windows with the MSVC toolchain. The minimum
-  comes from egui/eframe 0.37; CI checks the code still builds on exactly 1.95.
+  comes from egui/eframe; CI checks the code still builds on exactly 1.95.
 - `cargo run --release -p comte-app --bin comte-log-analyzer` builds and starts
   the app. `cargo build` also builds `comte`, the command-line version, which
   is handy for checking a parser change on a log:
@@ -14,6 +14,12 @@ change has to pass, and the few rules that keep logs and releases safe.
 - `cargo build --release` puts both programs in `target/release`:
   `comte-log-analyzer.exe [log file]` (the app) and `comte.exe` (the command
   line, described in the [user guide](docs/USAGE.md#command-line)).
+- The desktop app is the default `gui` feature of `comte-app`. Without it,
+  only the command line builds, with no windowing libraries; that is how it
+  builds on Linux for CI:
+  `cargo build -p comte-app --bin comte --no-default-features`.
+  Check both: `cargo clippy --workspace --all-targets` with and without
+  `--no-default-features`.
 - Your settings and timing history live in `%APPDATA%\ComteLogAnalyzer\config`,
   not in the repository.
 

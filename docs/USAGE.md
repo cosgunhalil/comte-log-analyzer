@@ -198,7 +198,8 @@ prints and exits):
 | `comte --summary path/to/Player.log` | A parse summary: kind, facts, builds, sections, problems |
 | `comte --save-build Editor.log [--note "release 1.4"] [--to folder]` | Save the log's latest build with sizes to the build history (redacted) |
 | `comte --compare-builds A.log B.log [--no-redact]` | What changed from build A to build B, as Markdown (Editor logs or saved builds; the latest build with sizes of each) |
-| `comte --compare-builds Editor.log --last-saved` | The same, against the build of the project saved before it: for a CI step after each build |
+| `comte --compare-builds Editor.log --last-saved` | The same, against the build of the project saved before it |
+| `comte --ci Editor.log [--history folder] [--save-build] [--max-growth 10MB] [--fail-on errors]` | After a CI build: a job summary, annotations and checks (exit code 2 when one fails). See [CI](CI.md) |
 | `comte --compare Editor-prev.log Editor.log` | What changed from the first log to the second |
 | `comte --report path/to/Player.log --slack` | A Markdown (or Slack) report, redacted unless you add `--no-redact` |
 

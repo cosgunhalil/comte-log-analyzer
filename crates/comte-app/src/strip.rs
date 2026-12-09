@@ -12,31 +12,12 @@
 
 use comte_core::{LogDocument, LogEntry, Section, Severity, format_duration};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
-use serde::{Deserialize, Serialize};
 
 use crate::search::Query;
 use crate::view::{Row, section_path};
 
-/// Which layers the strip shows (saved in settings).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct StripLayers {
-    pub sections: bool,
-    pub problems: bool,
-    pub pins: bool,
-    pub matches: bool,
-}
-
-impl Default for StripLayers {
-    fn default() -> Self {
-        Self {
-            sections: true,
-            problems: true,
-            pins: true,
-            matches: true,
-        }
-    }
-}
+/// Which layers the strip shows; kept with the settings.
+pub use crate::settings::StripLayers;
 
 /// A top-level section's run of rows: `rows.start..rows.end`.
 #[derive(Debug, Clone, PartialEq, Eq)]

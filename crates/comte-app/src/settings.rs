@@ -52,7 +52,7 @@ pub struct Settings {
     /// Show Unity rich text (`<color=cyan>`, `<b>`, `<i>`) styled instead of as tags.
     pub render_rich_text: bool,
     /// Layers of the timeline strip beside the list.
-    pub strip: crate::strip::StripLayers,
+    pub strip: StripLayers,
 }
 
 impl Default for Settings {
@@ -68,7 +68,7 @@ impl Default for Settings {
             follow_editor_log: false,
             theme: ThemeChoice::System,
             render_rich_text: true,
-            strip: crate::strip::StripLayers::default(),
+            strip: StripLayers::default(),
         }
     }
 }
@@ -156,6 +156,27 @@ impl Settings {
     }
 }
 
+/// Which layers the timeline strip beside the list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StripLayers {
+    pub sections: bool,
+    pub problems: bool,
+    pub pins: bool,
+    pub matches: bool,
+}
+
+impl Default for StripLayers {
+    fn default() -> Self {
+        Self {
+            sections: true,
+            problems: true,
+            pins: true,
+            matches: true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,7 +194,7 @@ mod tests {
             follow_editor_log: true,
             theme: ThemeChoice::Dark,
             render_rich_text: false,
-            strip: crate::strip::StripLayers {
+            strip: StripLayers {
                 matches: false,
                 ..Default::default()
             },

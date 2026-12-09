@@ -1,7 +1,9 @@
 # Release pipeline. Pushing a version tag (v0.1.3, v1.2.3, …) tests and builds
-# the Windows binaries and publishes a GitHub Release with two downloads:
+# the binaries and publishes a GitHub Release with three downloads:
 #   comte-log-analyzer-vX.Y.Z-windows-x64.exe  the app, ready to run
 #   comte-log-analyzer-vX.Y.Z-windows-x64.zip  the app, the comte CLI, README and licences
+#   comte-vX.Y.Z-linux-x64.tar.gz              the comte CLI for Linux (CI runners)
+# The GitHub Action (action.yml) downloads the CLI from here.
 # The release text is the version's section of CHANGELOG.md, which
 # scripts/release.ps1 writes when it bumps the version and creates the tag.
 
@@ -22,8 +24,50 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The command line alone (no desktop app), linked statically with musl so it
+  # runs on any Linux runner or container, whatever its glibc.
+  cli-linux:
+    name: Build the Linux command line
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable, musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Tests (core, Unity and the command line)
+        run: cargo test --workspace --locked --no-default-features
+
+      - name: Build
+        run: >
+          cargo build --release --locked -p comte-app --bin comte
+          --no-default-features --target x86_64-unknown-linux-musl
+
+      - name: Package
+        run: |
+          name="comte-${{ github.ref_name }}-linux-x64"
+          mkdir "$name"
+          cp target/x86_64-unknown-linux-musl/release/comte README.md LICENSE-MIT LICENSE-APACHE "$name"/
+          "$name/comte" --version
+          tar -czf "$name.tar.gz" "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-linux
+          path: comte-${{ github.ref_name }}-linux-x64.tar.gz
+          if-no-files-found: error
+
   build-and-publish:
     name: Build and publish
+    needs: cli-linux
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -65,6 +109,11 @@ jobs:
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           "ASSET_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Get the Linux command line
+        uses: actions/download-artifact@v4
+        with:
+          name: cli-linux
+
       - name: Write release notes
         shell: pwsh
         run: |
@@ -88,7 +137,7 @@ jobs:
           $section = (($section -join "`n").Trim()) -split "`n"
           if (-not ($section -join '').Trim()) { $section = @("See the commits since the previous release.") }
           $notes = @(
-            "**Windows only.** Download ``$env:ASSET_NAME.exe`` and run it, or the ``.zip``, which also has the ``comte`` command line, the README and the licences.",
+            "**The app is Windows only.** Download ``$env:ASSET_NAME.exe`` and run it, or the ``.zip``, which also has the ``comte`` command line, the README and the licences. ``comte-${{ github.ref_name }}-linux-x64.tar.gz`` is the command line for Linux, which the GitHub Action uses on CI runners.",
             "",
             "The files aren't code-signed yet, so Windows may ask you to confirm the first time. Check a download came from this repository's CI with ``gh attestation verify <file> --repo ${{ github.repository }}``.",
             ""
@@ -103,6 +152,7 @@ jobs:
           subject-path: |
             ${{ env.ASSET_NAME }}.exe
             ${{ env.ASSET_NAME }}.zip
+            comte-${{ github.ref_name }}-linux-x64.tar.gz
 
       - name: Publish GitHub release
         shell: pwsh
@@ -110,6 +160,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "${{ github.ref_name }}"
-          "$env:ASSET_NAME.exe" "$env:ASSET_NAME.zip"
+          "$env:ASSET_NAME.exe" "$env:ASSET_NAME.zip" "comte-${{ github.ref_name }}-linux-x64.tar.gz"
           --title "Comte Log Analyzer ${{ github.ref_name }}"
           --notes-file release-notes.md

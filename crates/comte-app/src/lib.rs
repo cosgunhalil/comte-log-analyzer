@@ -4,21 +4,33 @@
 //! - `comte-log-analyzer` (`src/main.rs`): the desktop app. On Windows it is a GUI
 //!   program, so no console window opens next to it.
 //! - `comte` (`src/bin/comte.rs`): the command line (`--list`, `--summary`,
-//!   `--compare`, `--report`, `--save-build`, `--compare-builds`).
+//!   `--compare`, `--report`, `--save-build`, `--compare-builds`, `--ci`).
 
+// Without the desktop app (`--no-default-features`), code only it uses is
+// unused; that is expected, not dead.
+#![cfg_attr(not(feature = "gui"), allow(dead_code))]
+
+#[cfg(feature = "gui")]
 mod app;
 mod build_history;
+#[cfg(feature = "gui")]
 mod build_view;
+mod ci;
 mod cli;
+#[cfg(feature = "gui")]
 mod compare_view;
+#[cfg(feature = "gui")]
 mod devtools;
 mod engines;
 mod files;
 mod history;
+#[cfg(feature = "gui")]
 mod icon;
 mod ide;
+#[cfg(feature = "gui")]
 mod live;
 mod loader;
+#[cfg(feature = "gui")]
 mod overview;
 mod pack;
 mod pins;
@@ -26,7 +38,9 @@ mod report_export;
 mod save;
 mod search;
 mod settings;
+#[cfg(feature = "gui")]
 mod strip;
+#[cfg(feature = "gui")]
 mod theme;
 mod view;
 mod zip;
@@ -34,6 +48,7 @@ mod zip;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(feature = "gui")]
 use eframe::egui;
 
 const USAGE: &str = "Usage:
@@ -52,10 +67,18 @@ const USAGE: &str = "Usage:
   comte --compare-builds <log file> --last-saved
                                     the same, against the newest saved build of
                                     the same project
+  comte --ci <log file> [--history <folder>] [--save-build]
+             [--max-growth <10MB|5%>] [--fail-on <errors|crash>]
+             [--summary-file <file>] [--no-redact]
+                                    after a CI build: a Markdown job summary
+                                    (GitHub's step summary when run there),
+                                    annotations, and checks that exit with 2
+                                    when they fail
 
 The desktop app is comte-log-analyzer [log file].";
 
 /// Opens the desktop app, optionally with a log file.
+#[cfg(feature = "gui")]
 pub fn run_gui(open: Option<PathBuf>) -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -139,6 +162,61 @@ pub fn run_cli(args: &[std::ffi::OsString]) -> ExitCode {
                 _ => usage_error(),
             }
         }
+        Some("--ci") => match path(1) {
+            Some(file) => {
+                let value = |name: &str| {
+                    args.iter()
+                        .position(|a| a == name)
+                        .and_then(|i| args.get(i + 1))
+                        .map(|v| v.to_string_lossy().into_owned())
+                };
+                let flag = |name: &str| args.iter().skip(2).any(|a| a == name);
+                let max_growth = match value("--max-growth") {
+                    Some(text) => match ci::GrowthLimit::parse(&text) {
+                        Some(limit) => Some(limit),
+                        None => {
+                            eprintln!(
+                                "--max-growth: expected a size like 10MB or a percent like 5%, got {text}"
+                            );
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => None,
+                };
+                let fail_on = match value("--fail-on") {
+                    Some(text) => match ci::FailOn::parse(&text) {
+                        Some(fail_on) => fail_on,
+                        None => {
+                            eprintln!("--fail-on: expected errors, crash or never, got {text}");
+                            return ExitCode::FAILURE;
+                        }
+                    },
+                    None => ci::FailOn::Never,
+                };
+                let ci_args = cli::CiArgs {
+                    log: file.to_path_buf(),
+                    history: value("--history").map(PathBuf::from),
+                    save_build: flag("--save-build"),
+                    summary_file: value("--summary-file").map(PathBuf::from),
+                    options: ci::CiOptions {
+                        max_growth,
+                        fail_on,
+                        redact: !flag("--no-redact"),
+                        ..ci::CiOptions::default()
+                    },
+                };
+                match cli::ci(&ci_args) {
+                    Ok(true) => ExitCode::SUCCESS,
+                    // A failed check is not a broken run: 2, not 1.
+                    Ok(false) => ExitCode::from(2),
+                    Err(err) => {
+                        eprintln!("error: {err}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            None => usage_error(),
+        },
         Some("--version" | "-V") => {
             println!("comte {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

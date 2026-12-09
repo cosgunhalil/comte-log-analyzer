@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+#[cfg(feature = "gui")]
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -292,6 +293,7 @@ pub enum LoadEvent {
 
 /// Runs [`load`] on a background thread. Only the most recent request's
 /// result is delivered; older ones are dropped.
+#[cfg(feature = "gui")]
 #[derive(Debug)]
 pub struct Loader {
     tx: Sender<(u64, LoadEvent)>,
@@ -300,6 +302,7 @@ pub struct Loader {
     pending: Option<PathBuf>,
 }
 
+#[cfg(feature = "gui")]
 impl Default for Loader {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
@@ -312,6 +315,7 @@ impl Default for Loader {
     }
 }
 
+#[cfg(feature = "gui")]
 impl Loader {
     pub fn start(&mut self, path: PathBuf, title: String, ctx: &eframe::egui::Context) {
         self.generation += 1;

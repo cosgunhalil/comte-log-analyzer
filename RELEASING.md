@@ -61,6 +61,10 @@ on the Releases page a few minutes later, once `release.yml` has finished.
 - `comte-log-analyzer-vX.Y.Z-windows-x64.exe`: the app, ready to run.
 - `comte-log-analyzer-vX.Y.Z-windows-x64.zip`: the app, the `comte` command
   line, the README and both licences.
+- `comte-vX.Y.Z-linux-x64.tar.gz`: the `comte` command line for Linux, linked
+  statically (musl). The GitHub Action (`action.yml`) downloads it, or the
+  Windows zip on Windows runners, from the release matching its tag; so a
+  release tag is also the Action's version (`cosgunhalil/comte-log-analyzer@vX.Y.Z`).
 - Release notes: a short download note, then the version's section of
   `CHANGELOG.md`, which the script generated from the Conventional Commits
   since the last tag (`feat` → Added, `fix` → Fixed, `perf` → Performance, the
