@@ -390,9 +390,9 @@ mod tests {
         std::env::temp_dir().join(format!("comte-save-{}-{name}", std::process::id()))
     }
 
-    /// Made-up sensitive values, in the log and in everything typed into the
-    /// header (issue #3).
-    const SECRETS: &[&str] = &[
+    /// Made-up sensitive values planted in the log and in everything typed
+    /// into the header (issue #3). None of them may reach the saved file.
+    const PLANTED: &[&str] = &[
         "alice@example.com",
         "bob.jones",
         "carol",
@@ -463,8 +463,15 @@ mod tests {
             &["secretword"],
         );
         let text = saved_text(&prepared);
-        for secret in SECRETS {
-            assert!(!text.contains(secret), "{secret} leaked:\n{text}");
+        // On failure, say which value and where, without printing the value
+        // or the file: test output is a log too.
+        for (i, value) in PLANTED.iter().enumerate() {
+            let found = text.lines().position(|line| line.contains(value));
+            assert_eq!(
+                found.map(|n| n + 1),
+                None,
+                "planted value #{i} is still in the saved file (at that line)"
+            );
         }
         let header = &prepared.header;
         assert_eq!(header.source, "<email>.log");
