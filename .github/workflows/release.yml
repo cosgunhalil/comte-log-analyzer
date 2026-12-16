@@ -59,7 +59,7 @@ jobs:
           "$name/comte" --version
           tar -czf "$name.tar.gz" "$name"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cli-linux
           path: comte-${{ github.ref_name }}-linux-x64.tar.gz
@@ -110,7 +110,7 @@ jobs:
           "ASSET_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Get the Linux command line
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: cli-linux
 
