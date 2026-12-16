@@ -63,7 +63,7 @@ runs:
   using: composite
   steps:
     - name: Restore the build history
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/comte-builds
         key: ${{ inputs.history-key }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -141,7 +141,7 @@ runs:
 
     - name: Save the build history
       if: steps.comte.outputs.save == 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/comte-builds
         key: ${{ inputs.history-key }}-${{ github.run_id }}-${{ github.run_attempt }}
